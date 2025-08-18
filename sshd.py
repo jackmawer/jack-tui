@@ -49,17 +49,32 @@ def log(msg: str):
      print(f"[{timestamp}] {msg}", file=sys.stderr)
 
 def load_host_key() -> paramiko.PKey:
+    # Try files first, then fall back to trying to use the variable as a key
     if os.path.exists(HOST_ED25519_KEY):
         try:
             return paramiko.Ed25519Key.from_private_key_file(HOST_ED25519_KEY)
         except Exception:
             traceback.print_exc()
+    elif HOST_ED25519_KEY:
+        try:
+            import io
+            return paramiko.Ed25519Key.from_private_key(io.StringIO(HOST_ED25519_KEY))
+        except Exception:
+            traceback.print_exc()
+
     if os.path.exists(HOST_RSA_KEY):
         try:
             return paramiko.RSAKey.from_private_key_file(HOST_RSA_KEY)
         except Exception:
             traceback.print_exc()
-    sys.stderr.write("WARNING: No host key file found; generating ephemeral RSA key\n")
+    elif HOST_RSA_KEY:
+        try:
+            import io
+            return paramiko.RSAKey.from_private_key(io.StringIO(HOST_RSA_KEY))
+        except Exception:
+            traceback.print_exc()
+
+    sys.stderr.write("WARNING: No host key file or variable found; generating ephemeral RSA key\n")
     return paramiko.RSAKey.generate(2048)
 
 
