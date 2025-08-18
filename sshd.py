@@ -22,6 +22,7 @@ import paramiko
 import signal
 import sys
 from typing import Optional
+import datetime
 
 # ==========================
 # CONFIG
@@ -43,6 +44,9 @@ HOST_RSA_KEY = os.environ.get("SSH_HOST_RSA_KEY", "./ssh_host_rsa_key")
 AUTH_MODE = os.environ.get("AUTH_MODE", "none")
 # ==========================
 
+def log(msg: str):
+     timestamp = datetime.datetime.now().isoformat()
+     print(f"[{timestamp}] {msg}", file=sys.stderr)
 
 def load_host_key() -> paramiko.PKey:
     if os.path.exists(HOST_ED25519_KEY):
@@ -185,6 +189,13 @@ def bridge_chan_to_pty(master_fd: int, chan: paramiko.Channel):
 
 
 def handle_client(client_sock: socket.socket):
+    try:
+        client_addr = client_sock.getpeername()
+    except Exception:
+        client_addr = ("unknown", 0)
+
+    log(f"Incoming connection from {client_addr[0]}:{client_addr[1]}")
+    
     transport = None
     chan = None
     master_fd = None
@@ -195,16 +206,44 @@ def handle_client(client_sock: socket.socket):
         transport.add_server_key(HOST_KEY)
         server = SSHServer()
 
+        # Connection logging
+        # Wrap auth check logging
+        original_check_auth_none = server.check_auth_none
+        original_check_auth_password = server.check_auth_password
+        original_check_auth_publickey = server.check_auth_publickey
+
+        def log_none(username):
+            result = original_check_auth_none(username)
+            log(f"Auth none for '{username}': {'SUCCESS' if result == paramiko.AUTH_SUCCESSFUL else 'FAIL'}")
+            return result
+
+        def log_password(username, password):
+            result = original_check_auth_password(username, password)
+            log(f"Auth password for '{username}': {'SUCCESS' if result == paramiko.AUTH_SUCCESSFUL else 'FAIL'}")
+            return result
+
+        def log_publickey(username, key):
+            result = original_check_auth_publickey(username, key)
+            log(f"Auth publickey for '{username}': {'SUCCESS' if result == paramiko.AUTH_SUCCESSFUL else 'FAIL'}")
+            return result
+            
+        server.check_auth_none = log_none
+        server.check_auth_password = log_password
+        server.check_auth_publickey = log_publickey
+
         try:
             transport.start_server(server=server)
         except paramiko.SSHException:
+            log(f"SSH negotiation failed for {client_addr[0]}:{client_addr[1]}")
             return
 
         chan = transport.accept(20)
         if chan is None:
+            log(f"No channel opened for {client_addr[0]}:{client_addr[1]}")
             return
 
         server.wait_for_pty_and_shell(timeout=5.0)
+        log(f"Session started for {client_addr[0]}:{client_addr[1]}")
 
         sync_r, sync_w = os.pipe()
 
@@ -288,6 +327,7 @@ def handle_client(client_sock: socket.socket):
                 transport.close()
             except Exception:
                 pass
+        log(f"Connection closed for {client_addr[0]}:{client_addr[1]}")
         try:
             client_sock.close()
         except Exception:
