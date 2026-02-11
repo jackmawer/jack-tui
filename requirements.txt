@@ -1,6 +1,6 @@
 bcrypt==4.3.0
 cffi==1.17.1
-cryptography==45.0.6
+cryptography==46.0.5
 invoke==2.2.0
 linkify-it-py==2.0.3
 markdown-it-py==4.0.0
